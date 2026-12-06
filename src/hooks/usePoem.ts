@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
-import { getDayKey, todayStr } from '../lib/dates'
+import { getDayKey, poemStartDate, todayStr } from '../lib/dates'
 import type { Poem, DayKey } from '../types/poem'
 
 interface UsePoemResult {
@@ -34,6 +34,7 @@ export function usePoem(startDate: string): UsePoemResult {
       if (existing) {
         setPoem(existing as Poem)
         setLoading(false)
+        fillTodaysImage(existing as Poem)
         return
       }
 
@@ -52,6 +53,21 @@ export function usePoem(startDate: string): UsePoemResult {
     } finally {
       setLoading(false)
     }
+  }
+
+  // Each poem has an evolving painting per day, but only the first is made
+  // when the poem is generated. If today's is missing on the poem that is
+  // showing today, ask the edge function to paint it, without holding up the
+  // poem itself.
+  async function fillTodaysImage(existing: Poem) {
+    const today = todayStr()
+    if (poemStartDate(today) !== startDate) return
+    if (existing.daily_images?.[dayKey] || !existing.image_prompts?.length) return
+
+    const { data } = await supabase.functions.invoke('generate-poem', {
+      body: { date: today },
+    })
+    if (data && !data.error && data.date === startDate) setPoem(data as Poem)
   }
 
   useEffect(() => {
