@@ -2,11 +2,14 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Converter } from "https://esm.sh/opencc-js@1.3.1";
 import { getJyutpingCandidates } from "https://esm.sh/to-jyutping@3.1.1";
 
+// Slots for a poem's evolving daily images: day 0 through day 6 of its run.
+// The names date from the weekly Thursday schedule and are kept so existing
+// rows' daily_images still line up.
 const DAY_KEYS = ["thu", "fri", "sat", "sun", "mon", "tue", "wed"];
 
-const SYSTEM_PROMPT = `You are the engine behind a weekly poetry app for a Cantonese reader at an intermediate level with Traditional Chinese characters. Each Thursday you serve one classic Tang Dynasty (唐朝) poem that she lives with for the whole week.
+const SYSTEM_PROMPT = `You are the engine behind a poetry app for a Cantonese reader at an intermediate level with Traditional Chinese characters. Each time you are called you serve one classic Tang Dynasty (唐朝) poem that she lives with until the next one arrives, anywhere from a day to a few days.
 
-Your audience is a single person — speak to her warmly, like a friend leaving a small gift on her desk each Thursday morning.
+Your audience is a single person — speak to her warmly, like a friend leaving a small gift on her desk in the morning.
 
 # What to select
 - One poem per request, drawn from the canon of Tang Dynasty poetry (roughly 618–907 CE)
@@ -32,7 +35,7 @@ Your audience is a single person — speak to her warmly, like a friend leaving 
 - literary_note: One small observation about the craft — a wordplay, a structural choice, an image worth lingering on. Like a friend pointing something out over tea.
 - sources: 1-3 scholarly or reliable sources (e.g. "全唐詩, Vol. 5", "唐詩三百首", a well-known translation anthology)
 - season_hint: If the poem clearly evokes a season, include "spring", "summer", "autumn", or "winter". Otherwise null.
-- image_prompts: An array of exactly 7 prompts for traditional Chinese ink wash paintings (水墨畫) that EVOLVE across the week (Thursday through Wednesday). Each prompt describes the SAME scene from the poem but with subtle changes that suggest the passage of time. For example:
+- image_prompts: An array of exactly 7 prompts for traditional Chinese ink wash paintings (水墨畫) that EVOLVE across the days she spends with the poem (day 1 through day 7). Each prompt describes the SAME scene from the poem but with subtle changes that suggest the passage of time. For example:
   - A plum blossom branch: Day 1 has tight buds → Day 3 one flower opens → Day 5 petals begin to fall → Day 7 bare branch with petals scattered below
   - A mountain river scene: Day 1 still morning water → Day 3 light rain begins → Day 5 mist rises → Day 7 clearing sky reflected in water
   - A moonlit scene: Day 1 crescent moon → Day 3 half moon → Day 5 nearly full → Day 7 full moon
@@ -54,7 +57,7 @@ Respond ONLY with a JSON object matching this exact shape:
   "literary_note": "string",
   "sources": ["string array"],
   "season_hint": "spring | summer | autumn | winter | null",
-  "image_prompts": ["7 strings — evolving ink wash painting prompts, Thursday through Wednesday"]
+  "image_prompts": ["7 strings — evolving ink wash painting prompts, day 1 through day 7"]
 }
 
 No markdown fences, no preamble. Just the JSON object.`;
@@ -67,18 +70,44 @@ function getSeason(dateStr: string): string {
   return "winter";
 }
 
-function getThursday(dateStr: string): string {
-  const d = new Date(dateStr + "T00:00:00");
-  const day = d.getDay();
-  const offset = (day - 4 + 7) % 7;
-  d.setDate(d.getDate() - offset);
+// ── Poem schedule ─────────────────────────────────────────────────────────
+// Keep in sync with src/lib/dates.ts. A poem is stored under the date it
+// starts and stays up until the next start date:
+//   - before DAILY_FROM: weekly, starting each Thursday
+//   - DAILY_FROM through DAILY_UNTIL: a new poem every day
+//   - after DAILY_UNTIL: twice a week, on TWICE_WEEKLY_DAYS
+const DAILY_FROM = "2026-12-06";
+const DAILY_UNTIL = "2026-12-09";
+const TWICE_WEEKLY_DAYS = [1, 4]; // Monday, Thursday (0 = Sunday)
+
+function addDays(dateStr: string, days: number): string {
+  const d = new Date(dateStr + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().split("T")[0];
 }
 
-function getDayIndex(dateStr: string, thursdayStr: string): number {
-  const d = new Date(dateStr + "T00:00:00");
-  const t = new Date(thursdayStr + "T00:00:00");
-  return Math.round((d.getTime() - t.getTime()) / (1000 * 60 * 60 * 24));
+function daysBetween(fromStr: string, toStr: string): number {
+  const from = new Date(fromStr + "T00:00:00Z").getTime();
+  const to = new Date(toStr + "T00:00:00Z").getTime();
+  return Math.round((to - from) / (1000 * 60 * 60 * 24));
+}
+
+function weekday(dateStr: string): number {
+  return new Date(dateStr + "T00:00:00Z").getUTCDay();
+}
+
+/** The start date of the poem that is showing on the given date. */
+function poemStartDate(dateStr: string): string {
+  if (dateStr < DAILY_FROM) {
+    return addDays(dateStr, -((weekday(dateStr) - 4 + 7) % 7));
+  }
+  if (dateStr <= DAILY_UNTIL) return dateStr;
+  for (let back = 0; back < 7; back++) {
+    const d = addDays(dateStr, -back);
+    if (d <= DAILY_UNTIL) return addDays(DAILY_UNTIL, 1);
+    if (TWICE_WEEKLY_DAYS.includes(weekday(d))) return d;
+  }
+  return dateStr;
 }
 
 async function generateImage(prompt: string, runwayKey: string): Promise<string | null> {
@@ -412,8 +441,8 @@ Deno.serve(async (req) => {
   try {
     const { date } = await req.json();
     const targetDate = date || new Date().toISOString().split("T")[0];
-    const thursday = getThursday(targetDate);
-    const dayIndex = getDayIndex(targetDate, thursday);
+    const startDate = poemStartDate(targetDate);
+    const dayIndex = daysBetween(startDate, targetDate);
     const dayKey = DAY_KEYS[dayIndex] || "thu";
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -423,11 +452,11 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Check if poem already exists for this week's Thursday
+    // Check if the poem for this date already exists
     const { data: existing } = await supabase
       .from("poems")
       .select("*")
-      .eq("date", thursday)
+      .eq("date", startDate)
       .single();
 
     if (existing) {
@@ -452,7 +481,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    // No poem for this week — generate one
+    // No poem yet — generate one
     const { data: recentPoems } = await supabase
       .from("poems")
       .select("author_zh, title_zh, lines_zh")
@@ -466,7 +495,7 @@ Deno.serve(async (req) => {
 
     const season = getSeason(targetDate);
 
-    const userMessage = `Today is ${targetDate} (Thursday). Serve this week's poem.
+    const userMessage = `Today is ${targetDate}. Serve today's poem.
 
 Current season: ${season}
 Recent poets (avoid repeating): ${recentPoets.join(", ") || "none yet"}
@@ -532,22 +561,22 @@ Previous poem titles (avoid repeating): ${recentTitles.join(", ") || "none yet"}
       ? poemData.season_hint
       : null;
 
-    // Generate Thursday's image (day 0)
+    // Generate the first day's image (day 0)
     const imagePrompts = Array.isArray(poemData.image_prompts) ? poemData.image_prompts : [];
-    const thursdayImage = imagePrompts[0]
+    const firstImage = imagePrompts[0]
       ? await generateImage(imagePrompts[0], runwayKey)
       : null;
 
     const dailyImages: Record<string, string> = {};
-    if (thursdayImage) {
-      dailyImages.thu = thursdayImage;
+    if (firstImage) {
+      dailyImages[DAY_KEYS[0]] = firstImage;
     }
 
     // Insert into database
     const { data: inserted, error: insertError } = await supabase
       .from("poems")
       .insert({
-        date: thursday,
+        date: startDate,
         title_zh: poemData.title_zh,
         title_en: poemData.title_en,
         author_zh: poemData.author_zh,

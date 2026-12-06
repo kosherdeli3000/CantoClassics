@@ -3,7 +3,7 @@ import { usePoem } from './hooks/usePoem'
 import { usePoemDates } from './hooks/usePoemDates'
 import { useJyutpingToggle } from './hooks/useJyutpingToggle'
 import { useSwipeNavigation } from './hooks/useSwipeNavigation'
-import { todayStr, getThursday } from './lib/dates'
+import { todayStr, poemStartDate } from './lib/dates'
 import { PoemView } from './components/PoemView'
 import { PoemIllustration } from './components/PoemIllustration'
 import { DateHeader } from './components/DateHeader'
@@ -16,20 +16,21 @@ import { FavoritesPage } from './components/FavoritesPage'
 export default function App() {
   const [showWelcome, setShowWelcome] = useState(true)
   const [showFavorites, setShowFavorites] = useState(false)
-  const [currentThursday, setCurrentThursday] = useState(() => getThursday(todayStr()))
-  const { poem, dayKey, loading, error, retry } = usePoem(currentThursday)
+  const [currentDate, setCurrentDate] = useState(() => poemStartDate(todayStr()))
+  const { poem, dayKey, loading, error, retry } = usePoem(currentDate)
   const { jyutpingOn, toggleJyutping, showFirstLabel } = useJyutpingToggle()
   const { dates: poemDates } = usePoemDates()
 
-  const thisThursday = getThursday(todayStr())
+  const todaysStart = poemStartDate(todayStr())
 
-  // The week is computed once at mount. An installed PWA can sit suspended
-  // in the background across a Thursday and resume without reloading, which
-  // would keep showing last week's poem. Reload if the week has rolled over.
-  const [mountThursday] = useState(thisThursday)
+  // Today's poem date is computed once at mount. An installed PWA can sit
+  // suspended in the background past the next poem's start date and resume
+  // without reloading, which would keep showing the old poem. Reload if a new
+  // poem is due.
+  const [mountStart] = useState(todaysStart)
   useEffect(() => {
     function checkWeek() {
-      if (document.visibilityState === 'visible' && getThursday(todayStr()) !== mountThursday) {
+      if (document.visibilityState === 'visible' && poemStartDate(todayStr()) !== mountStart) {
         window.location.reload()
       }
     }
@@ -39,21 +40,20 @@ export default function App() {
       document.removeEventListener('visibilitychange', checkWeek)
       window.removeEventListener('focus', checkWeek)
     }
-  }, [mountThursday])
+  }, [mountStart])
 
   // Navigation walks the list of dates that actually have poems, ordered
-  // most-recent first. If the current Thursday isn't yet in the list (i.e.
-  // this week's poem is still being generated), "back" jumps to the latest
-  // existing poem.
+  // most-recent first. If today's poem isn't yet in the list (i.e. it is
+  // still being generated), "back" jumps to the latest existing poem.
   const { canGoBack, canGoForward, prevDate, nextDate } = useMemo(() => {
     if (poemDates.length === 0) {
       return { canGoBack: false, canGoForward: false, prevDate: null, nextDate: null }
     }
 
-    const idx = poemDates.indexOf(currentThursday)
+    const idx = poemDates.indexOf(currentDate)
 
     if (idx === -1) {
-      // Current Thursday isn't in the list — treat it as "newer than newest".
+      // Current date isn't in the list — treat it as "newer than newest".
       // Back goes to the most recent existing poem; forward is disabled.
       return {
         canGoBack: true,
@@ -72,14 +72,14 @@ export default function App() {
       prevDate: prev,
       nextDate: next,
     }
-  }, [poemDates, currentThursday])
+  }, [poemDates, currentDate])
 
   const goBack = useCallback(() => {
-    if (prevDate) setCurrentThursday(prevDate)
+    if (prevDate) setCurrentDate(prevDate)
   }, [prevDate])
 
   const goForward = useCallback(() => {
-    if (nextDate) setCurrentThursday(nextDate)
+    if (nextDate) setCurrentDate(nextDate)
   }, [nextDate])
 
   const swipe = useSwipeNavigation(goForward, goBack)
@@ -92,8 +92,8 @@ export default function App() {
     return (
       <FavoritesPage
         onBack={() => setShowFavorites(false)}
-        onSelectPoem={(thursdayDate) => {
-          setCurrentThursday(thursdayDate)
+        onSelectPoem={(poemDate) => {
+          setCurrentDate(poemDate)
           setShowFavorites(false)
         }}
       />
@@ -109,14 +109,14 @@ export default function App() {
 
       {loading && (
         <div className="px-6 pt-8 max-w-[480px] mx-auto">
-          <DateHeader date={currentThursday} />
-          <LoadingState date={currentThursday} />
+          <DateHeader date={currentDate} />
+          <LoadingState date={currentDate} />
         </div>
       )}
       {error && !loading && (
         <ErrorState
           onRetry={retry}
-          onGoHome={() => setCurrentThursday(thisThursday)}
+          onGoHome={() => setCurrentDate(todaysStart)}
         />
       )}
       {poem && !loading && !error && (
@@ -130,7 +130,7 @@ export default function App() {
       )}
 
       <DayNavigation
-        currentDate={currentThursday}
+        currentDate={currentDate}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
         onPrev={goBack}

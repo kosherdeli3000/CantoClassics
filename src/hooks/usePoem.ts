@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
-import { getThursday, getDayKey, todayStr } from '../lib/dates'
+import { getDayKey, todayStr } from '../lib/dates'
 import type { Poem, DayKey } from '../types/poem'
 
 interface UsePoemResult {
@@ -11,51 +11,36 @@ interface UsePoemResult {
   retry: () => void
 }
 
-export function usePoem(weekDate: string): UsePoemResult {
+/** Load the poem stored under `startDate`, generating it if it doesn't exist
+ *  yet. `startDate` must be a poem start date (see poemStartDate). */
+export function usePoem(startDate: string): UsePoemResult {
   const [poem, setPoem] = useState<Poem | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const thursday = getThursday(weekDate)
-  const dayKey = getDayKey(todayStr())
+  const dayKey = getDayKey(startDate, todayStr())
 
   async function fetchPoem() {
     setLoading(true)
     setError(null)
 
     try {
-      // Try exact date first (handles old pre-weekly poems)
-      const { data: exact } = await supabase
+      const { data: existing } = await supabase
         .from('poems')
         .select('*')
-        .eq('date', weekDate)
+        .eq('date', startDate)
         .single()
 
-      if (exact) {
-        setPoem(exact as Poem)
+      if (existing) {
+        setPoem(existing as Poem)
         setLoading(false)
         return
-      }
-
-      // Try Thursday date
-      if (thursday !== weekDate) {
-        const { data: thuPoem } = await supabase
-          .from('poems')
-          .select('*')
-          .eq('date', thursday)
-          .single()
-
-        if (thuPoem) {
-          setPoem(thuPoem as Poem)
-          setLoading(false)
-          return
-        }
       }
 
       // If not found, call the edge function to generate
       const { data, error: fnError } = await supabase.functions.invoke(
         'generate-poem',
-        { body: { date: weekDate } }
+        { body: { date: startDate } }
       )
 
       if (fnError) throw new Error(fnError.message)
@@ -71,7 +56,7 @@ export function usePoem(weekDate: string): UsePoemResult {
 
   useEffect(() => {
     fetchPoem()
-  }, [weekDate])
+  }, [startDate])
 
   return { poem, dayKey, loading, error, retry: fetchPoem }
 }

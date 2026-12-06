@@ -19,12 +19,12 @@ export interface VocabEntry {
 }
 
 export interface DailyImages {
-  [day: string]: string  // "thu": url, "fri": url, etc.
+  [day: string]: string  // "thu" (day 0): url, "fri" (day 1): url, etc.
 }
 
 export interface Poem {
   id: string
-  date: string                   // Thursday date (week start)
+  date: string                   // date this poem starts (see poemStartDate)
   title_zh: string
   title_en: string
   author_zh: string
@@ -39,7 +39,7 @@ export interface Poem {
   literary_note: string
   sources: string[]
   season_hint: 'spring' | 'summer' | 'autumn' | 'winter' | null
-  image_prompts: string[] | null  // 7 prompts, Thu-Wed
+  image_prompts: string[] | null  // 7 prompts, day 0 through day 6
   daily_images: DailyImages | null
   created_at: string
 }

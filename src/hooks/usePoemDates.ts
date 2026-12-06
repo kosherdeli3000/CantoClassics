@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
 /**
- * Returns all Thursday dates that have a poem in the database, ordered
+ * Returns every date that has a poem in the database, ordered
  * most-recent first. Used by the prev/next navigation so the buttons
- * jump between actual poems instead of stepping week-by-week.
+ * jump between actual poems instead of stepping day-by-day.
  */
 export function usePoemDates(): { dates: string[]; loading: boolean } {
   const [dates, setDates] = useState<string[]>([])

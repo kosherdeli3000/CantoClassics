@@ -4,7 +4,7 @@ import type { Poem } from '../types/poem'
 
 interface Props {
   onBack: () => void
-  onSelectPoem: (thursdayDate: string) => void
+  onSelectPoem: (poemDate: string) => void
 }
 
 export function FavoritesPage({ onBack, onSelectPoem }: Props) {
